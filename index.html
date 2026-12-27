@@ -1,0 +1,215 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>谁是卧底</title>
+<style>
+*{box-sizing:border-box;margin:0;padding:0;-webkit-tap-highlight-color:transparent;-webkit-user-select:none;-ms-user-select:none;user-select:none}
+html,body{height:100%;overflow:hidden}
+body{background:#eef2fb;color:#0b1f5c;font-family:"Microsoft YaHei","微软雅黑",sans-serif}
+.page{display:none;height:100%;flex-direction:column;align-items:center;justify-content:center}
+.page.on{display:flex;animation:enter .6s ease both}
+@keyframes enter{from{opacity:0;transform:scale(.88)}to{opacity:1;transform:scale(1)}}
+h1{font-size:5vh;margin-bottom:5vh;letter-spacing:.1em}
+button{font-family:inherit;cursor:pointer;border:0;outline:0}
+#groups{display:flex;flex-wrap:wrap;justify-content:center;width:90vh}
+.group{width:24vh;height:24vh;margin:2.5vh 3vh;border-radius:2vh;background:#0a3fd1;color:#fff;font-size:9vh;font-weight:bold;box-shadow:0 1vh 0 #06267f;transition:transform .15s}
+.group:active{transform:translateY(1vh);box-shadow:none}
+.group.used{opacity:.45;cursor:default;pointer-events:none}
+.group.picked{transform:scale(1.15);opacity:1}
+#cards{display:flex;justify-content:center;align-items:center;width:100%}
+.card{width:30vh;height:42vh;margin:0 2vh;background:none;-webkit-perspective:1400px;perspective:1400px;animation:deal .5s ease both}
+@keyframes deal{from{opacity:0;transform:translateY(20vh)}to{opacity:1;transform:translateY(0)}}
+.inner{display:block;position:relative;width:100%;height:100%;-webkit-transform-style:preserve-3d;transform-style:preserve-3d;transition:transform .6s}
+.card.open .inner{-webkit-transform:rotateY(180deg);transform:rotateY(180deg)}
+.face{position:absolute;top:0;left:0;width:100%;height:100%;display:flex;align-items:center;justify-content:center;border-radius:2.4vh;-webkit-backface-visibility:hidden;backface-visibility:hidden;font-weight:bold}
+.back{background:#0a3fd1;color:#fff;font-size:13vh}
+.front{background:#fff;color:#0b1f5c;border:1vh solid #0a3fd1;font-size:5.5vh;padding:1vh;text-align:center;word-break:break-all;line-height:1.3;-webkit-transform:rotateY(180deg);transform:rotateY(180deg)}
+.card.spy .front{border-color:#d91e1e;border-width:2.6vh}
+.bar{position:fixed;left:2vw;right:2vw;bottom:3vh;display:flex;justify-content:space-between}
+.tool{background:#dbe3f7;color:#0b1f5c;font-size:2.8vh;padding:1.6vh 3vh;border-radius:1vh}
+#tip{height:6vh;margin-top:5vh;font-size:4vh}
+/* 较方的屏幕（如4:3）按宽度缩放，避免四张卡排不下 */
+@media (max-aspect-ratio:8/5){
+.card{width:21vw;height:31vw;margin:0 1.5vw}
+.front{font-size:4vw}
+.back{font-size:11vw}
+}
+/* 手机竖屏：词组两列，卡片两行两列 */
+@media (orientation:portrait){
+h1{font-size:8vw;margin-bottom:4vh}
+#groups{width:90vw}
+.group{width:36vw;height:20vh;margin:1.5vh 3vw;font-size:14vw}
+#cards{flex-wrap:wrap;width:92vw}
+.card{width:40vw;height:34vh;margin:1.5vh 3vw}
+.front{font-size:8vw}
+.back{font-size:18vw}
+#tip{font-size:5vw;margin-top:2vh}
+.tool{font-size:4vw}
+}
+.hint{display:none;position:absolute;left:0;right:0;bottom:3vh;font-size:3.2vh;text-align:center;animation:blink 1.4s ease-in-out infinite}
+.card.now .hint{display:block}
+@keyframes blink{50%{opacity:.35}}
+</style>
+</head>
+<body>
+
+<div class="page on" id="select">
+  <h1>请选择词语组合</h1>
+  <div id="groups"></div>
+  <div class="bar"><span></span><button class="tool" id="full">全屏</button></div>
+</div>
+
+<div class="page" id="game">
+  <div id="cards"></div>
+  <div id="tip"></div>
+  <div class="bar"><button class="tool" id="back">返回选词组</button><span></span></div>
+</div>
+
+<script>
+/* ========= 词语在这里修改 =========
+   每组4个词：前3个是平常词，第4个固定是卧底词。
+   游戏时位置会自动打乱，不用自己排。 */
+var WORDS = {
+  A: ["平常词A", "平常词A", "平常词A", "卧底词A"],
+  B: ["平常词B", "平常词B", "平常词B", "卧底词B"],
+  C: ["平常词C", "平常词C", "平常词C", "卧底词C"],
+  D: ["平常词D", "平常词D", "平常词D", "卧底词D"],
+  E: ["平常词E", "平常词E", "平常词E", "卧底词E"],
+  F: ["平常词F", "平常词F", "平常词F", "卧底词F"]
+};
+var REVEAL_DELAY = 5000; /* 最后一张盖回后，几毫秒公布结果 */
+/* ================================ */
+
+var FLIP = 650;
+var cards = [], openCard = null, busy = false, doneCount = 0, timer = null, leaving = false;
+
+function $(id) { return document.getElementById(id); }
+
+function show(id) {
+  $("select").className = "page" + (id === "select" ? " on" : "");
+  $("game").className = "page" + (id === "game" ? " on" : "");
+}
+
+function shuffle(list) {
+  for (var i = list.length - 1; i > 0; i--) {
+    var j = Math.floor(Math.random() * (i + 1));
+    var t = list[i]; list[i] = list[j]; list[j] = t;
+  }
+  return list;
+}
+
+function lock(ms) {
+  busy = true;
+  setTimeout(function () { busy = false; }, ms);
+}
+
+Object.keys(WORDS).forEach(function (key) {
+  var b = document.createElement("button");
+  b.className = "group";
+  b.textContent = key;
+  b.onclick = function () {
+    if (leaving) return;
+    leaving = true;
+    b.className = "group picked";
+    setTimeout(function () {
+      b.className = "group used";
+      b.disabled = true;   /* 玩过的组不能再点 */
+      leaving = false;
+      startGame(key);
+    }, 350);
+  };
+  $("groups").appendChild(b);
+});
+
+function startGame(key) {
+  clearTimeout(timer);
+  openCard = null;
+  doneCount = 0;
+  $("cards").innerHTML = "";
+  $("tip").textContent = "";
+
+  var deck = shuffle(WORDS[key].map(function (word, i) {
+    return { word: word, spy: i === 3 };
+  }));
+
+  cards = deck.map(function (item, i) {
+    var el = document.createElement("button");
+    el.className = "card";
+    el.style.animationDelay = (i * 0.12) + "s";
+    el.innerHTML = '<span class="inner"><span class="face back"></span><span class="face front"></span></span>';
+    el.querySelector(".back").textContent = "ABCD".charAt(i);
+    el.querySelector(".front").textContent = item.word;
+    el.querySelector(".back").insertAdjacentHTML("beforeend", '<span class="hint">请点击</span>');
+    el.querySelector(".front").insertAdjacentHTML("beforeend", '<span class="hint">请再次点击</span>');
+    if (i === 0) el.className = "card now";   /* 从最左边开始 */
+    var card = { el: el, spy: item.spy, done: false };
+    el.onclick = function () { tap(card); };
+    $("cards").appendChild(el);
+    return card;
+  });
+
+  show("game");
+  lock(900);
+}
+
+function tap(card) {
+  if (busy || card.done) return;               /* 动画中、看过的牌：不响应 */
+  if (card !== cards[doneCount]) return;       /* 只能从左到右依次翻 */
+
+  lock(FLIP);
+  if (!openCard) {
+    openCard = card;
+    card.el.className = "card open now";
+  } else {
+    openCard = null;
+    card.done = true;
+    card.el.className = "card";
+    doneCount++;
+    if (cards[doneCount]) cards[doneCount].el.className = "card now";
+    if (doneCount === cards.length) {
+      timer = setTimeout(reveal, REVEAL_DELAY);
+    }
+  }
+}
+
+function reveal() {
+  cards.forEach(function (card) {
+    /* 只有到公布时才给卧底牌上红色 */
+    card.el.className = card.spy ? "card open spy" : "card open";
+  });
+}
+
+/* 返回键需要点两次，防止游戏中误触 */
+var backArmed = null;
+$("back").onclick = function () {
+  var btn = this;
+  if (!backArmed) {
+    btn.textContent = "再点一次返回";
+    backArmed = setTimeout(function () {
+      backArmed = null;
+      btn.textContent = "返回选词组";
+    }, 2000);
+    return;
+  }
+  clearTimeout(backArmed);
+  backArmed = null;
+  btn.textContent = "返回选词组";
+  clearTimeout(timer);
+  $("cards").innerHTML = "";
+  show("select");
+};
+
+$("full").onclick = function () {
+  var d = document, root = d.documentElement;
+  if (d.fullscreenElement || d.webkitFullscreenElement) {
+    (d.exitFullscreen || d.webkitExitFullscreen).call(d);
+  } else {
+    var go = root.requestFullscreen || root.webkitRequestFullscreen;
+    if (go) go.call(root);
+  }
+};
+</script>
+</body>
+</html>
